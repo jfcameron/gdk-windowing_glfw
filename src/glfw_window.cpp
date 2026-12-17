@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace gdk::windowing;
@@ -18,6 +19,15 @@ namespace {
     void destroy_cursor(GLFWcursor *const apCursor) {
         if (apCursor) glfwDestroyCursor(apCursor);
     }
+
+#ifndef __EMSCRIPTEN__
+    //! the window each glfw window's framebuffer size callback is for
+    [[nodiscard]] std::unordered_map<GLFWwindow *, glfw_window *> &sized_windows() {
+        static std::unordered_map<GLFWwindow *, glfw_window *> instance;
+
+        return instance;
+    }
+#endif
 
     [[nodiscard]] glfw_window::window_pointer_type create_glfw_window(const std::string_view aName,
         const window_size_type aWindowSize, const vsync_mode aVsync, const glfw_window::graphics_api aGraphics) {
@@ -121,7 +131,36 @@ glfw_window::glfw_window(const std::string_view aName, const window_size_type aW
 , m_pGLFWCursor(nullptr, destroy_cursor)
 , m_Name(aName)
 , m_Graphics(aGraphics)
-{}
+{
+#ifndef __EMSCRIPTEN__
+    GLFWwindow *const pWindow = m_pGLFWWindow.get();
+
+    glfwGetFramebufferSize(pWindow, &m_Size.first, &m_Size.second);
+
+    sized_windows()[pWindow] = this;
+
+    glfwSetFramebufferSizeCallback(pWindow, on_framebuffer_size);
+#endif
+}
+
+glfw_window::~glfw_window() {
+#ifndef __EMSCRIPTEN__
+    GLFWwindow *const pWindow = m_pGLFWWindow.get();
+
+    sized_windows().erase(pWindow);
+
+    if (const auto current = glfwSetFramebufferSizeCallback(pWindow, nullptr); current != on_framebuffer_size)
+        glfwSetFramebufferSizeCallback(pWindow, current);
+#endif
+}
+
+#ifndef __EMSCRIPTEN__
+void glfw_window::on_framebuffer_size(GLFWwindow *const apWindow, const int aWidth, const int aHeight) {
+    const auto found = sized_windows().find(apWindow);
+
+    if (found != sized_windows().end()) found->second->m_Size = {aWidth, aHeight};
+}
+#endif
 
 void glfw_window::poll_events() {
     glfw_detail::clear_error();
@@ -140,11 +179,15 @@ glfw_window::graphics_api glfw_window::graphics() const { return m_Graphics; }
 glfw_window::window_pointer_type glfw_window::ptr_to_implementation() const { return m_pGLFWWindow; }
 
 window_size_type glfw_window::window_size() const {
+#ifdef __EMSCRIPTEN__
     int width = 0, height = 0;
 
     glfwGetFramebufferSize(m_pGLFWWindow.get(), &width, &height);
 
     return {width, height};
+#else
+    return m_Size;
+#endif
 }
 
 window_aspect_ratio_type glfw_window::aspect_ratio() const { return aspect_ratio_of(window_size()); }

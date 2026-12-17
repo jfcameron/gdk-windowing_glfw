@@ -10,8 +10,10 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#include <chrono>
 #include <memory>
 #include <string_view>
+#include <thread>
 #include <vector>
 #include <string>
 
@@ -172,6 +174,103 @@ TEST_CASE("a window's size is its drawing surface's, as the system gave it", "[g
         REQUIRE(pWindow->aspect_ratio() == Approx(aspect_ratio_of(framebuffer())));
     }
 }
+
+#ifndef __EMSCRIPTEN__
+namespace {
+    [[nodiscard]] window_size_type framebuffer_of(GLFWwindow *const pWindow) {
+        int width = 0, height = 0;
+        glfwGetFramebufferSize(pWindow, &width, &height);
+        return {width, height};
+    }
+
+    [[nodiscard]] window_size_type resized_unpolled(GLFWwindow *const pWindow, const window_size_type aFrom,
+        const int aWidth, const int aHeight) {
+        glfwSetWindowSize(pWindow, aWidth, aHeight);
+
+        for (int i = 0; i < 500 && framebuffer_of(pWindow) == aFrom; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+
+        return framebuffer_of(pWindow);
+    }
+}
+
+TEST_CASE("a window's size is what glfw last said, so a resize shows once events are polled", "[glfw][size]")
+{
+    auto pWindow = glfw_window::make("Kept", {320, 240}, vsync_mode::off);
+    GLFWwindow *const pGLFW = pWindow->ptr_to_implementation().get();
+
+    const auto made = pWindow->window_size();
+
+    REQUIRE(made == framebuffer_of(pGLFW));
+
+    const auto now = resized_unpolled(pGLFW, made, 400, 300);
+
+    REQUIRE(now != made);
+    REQUIRE(pWindow->window_size() == made);
+
+    for (int i = 0; i < 200 && pWindow->window_size() != now; ++i) {
+        glfw_window::poll_events();
+        glfwWaitEventsTimeout(0.01);
+    }
+
+    REQUIRE(pWindow->window_size() == now);
+}
+
+TEST_CASE("each window keeps its own size", "[glfw][size][multiwindow]")
+{
+    auto pFirst = glfw_window::make("First", {320, 240}, vsync_mode::off);
+    auto pSecond = glfw_window::make("Second", {200, 160}, vsync_mode::off);
+
+    GLFWwindow *const pFirstGLFW = pFirst->ptr_to_implementation().get();
+    GLFWwindow *const pSecondGLFW = pSecond->ptr_to_implementation().get();
+
+    const auto first = pFirst->window_size();
+    const auto now = resized_unpolled(pSecondGLFW, pSecond->window_size(), 260, 180);
+
+    for (int i = 0; i < 200 && pSecond->window_size() != now; ++i) {
+        glfw_window::poll_events();
+        glfwWaitEventsTimeout(0.01);
+    }
+
+    REQUIRE(pSecond->window_size() == now);
+    REQUIRE(pFirst->window_size() == first);
+    REQUIRE(pFirst->window_size() == framebuffer_of(pFirstGLFW));
+}
+
+TEST_CASE("a window gone gives back the framebuffer size callback, unless another replaced it",
+    "[glfw][size][lifetime]")
+{
+    std::shared_ptr<GLFWwindow> pKept;
+
+    SECTION("given back")
+    {
+        {
+            auto pWindow = glfw_window::make("Gone", {320, 240}, vsync_mode::off);
+            pKept = pWindow->ptr_to_implementation();
+        }
+
+        REQUIRE(glfwSetFramebufferSizeCallback(pKept.get(), nullptr) == nullptr);
+    }
+
+    SECTION("another's kept")
+    {
+        static int told = 0;
+
+        told = 0;
+
+        const GLFWframebuffersizefun theirs = [](GLFWwindow *, int, int) { ++told; };
+
+        {
+            auto pWindow = glfw_window::make("Gone", {320, 240}, vsync_mode::off);
+            pKept = pWindow->ptr_to_implementation();
+
+            glfwSetFramebufferSizeCallback(pKept.get(), theirs);
+        }
+
+        REQUIRE(glfwSetFramebufferSizeCallback(pKept.get(), nullptr) == theirs);
+    }
+}
+#endif
 
 #ifndef __EMSCRIPTEN__
 TEST_CASE("a window fills the display at the display's own mode, and goes back to what it was", "[glfw][fullscreen]")

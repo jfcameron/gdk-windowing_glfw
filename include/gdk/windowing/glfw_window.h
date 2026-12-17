@@ -97,6 +97,10 @@ namespace gdk::windowing {
         virtual void set_icons(const icon_image_collection_type &aIconImages) override;
         virtual void set_fullscreen(const bool aFullscreen) override;
         [[nodiscard]] virtual bool fullscreen() const override;
+        /// \brief the drawing surface's size as glfw last said, which is when \ref poll_events last ran: asked of the
+        /// system once, when the window is made, then kept from glfw's framebuffer size callback, as asking an X11
+        /// server is a round trip each time. A framebuffer size callback set on the glfw window after this one is
+        /// made must call the one it replaced, or the size stops following. On the web it is asked each time
         [[nodiscard]] virtual window_size_type window_size() const override;
         virtual void close() override;
         virtual void keep_open() override;
@@ -104,7 +108,7 @@ namespace gdk::windowing {
         glfw_window(const glfw_window &) = delete;
         glfw_window &operator=(const glfw_window &) = delete;
 
-        virtual ~glfw_window() override = default;
+        virtual ~glfw_window() override;
 
     private:
         glfw_window(const std::string_view aName, const window_size_type aWindowSize,
@@ -119,6 +123,13 @@ namespace gdk::windowing {
         struct {
             int x = 0, y = 0, width = 0, height = 0;
         } m_Windowed;
+
+#ifndef __EMSCRIPTEN__
+        static void on_framebuffer_size(GLFWwindow *apWindow, int aWidth, int aHeight);
+
+        //! the drawing surface's size as glfw last said
+        window_size_type m_Size{0, 0};
+#endif
     };
 }
 
